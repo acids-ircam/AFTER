@@ -1,3 +1,5 @@
+from typing import Optional
+
 import torch
 import torch.nn as nn
 import cached_conv as cc
@@ -269,7 +271,7 @@ class Encoder1D(nn.Module):
         mmd = x_kernel + y_kernel - 2 * xy_kernel
         return mmd
 
-    def reparametrize(self, z):
+    def reparametrize(self, z, pre_tanh: Optional[torch.Tensor] = None):
         if self.vae_regularisation:
             mean, scale = z.chunk(2, 1)
 
@@ -282,7 +284,9 @@ class Encoder1D(nn.Module):
             z = torch.randn_like(mean) * std + mean
             kl = (mean * mean + var - logvar - 1).sum(1).mean()
         elif self.ac_regularisation:
-            kl = (torch.nn.functional.relu((abs(z) - 1))).mean()
+            # After tanh, the magnitude can never exceed the penalty threshold.
+            activations = z if pre_tanh is None else pre_tanh
+            kl = torch.relu(activations.abs() - 1).mean()
             mean = z
         elif self.wassertstein_regularisation:
             kl = self.compute_mmd(z, torch.randn_like(z)).mean()
@@ -301,13 +305,15 @@ class Encoder1D(nn.Module):
         if self.average_out:
             x = torch.mean(x, dim=-1)
 
+        pre_tanh = None
         if self.spherical_normalization:
             x = x / (x.norm(dim=1, keepdim=True, p=None) + 1e-5)
 
         elif self.use_tanh:
+            pre_tanh = x
             x = torch.tanh(x)
 
-        x, mean, kl = self.reparametrize(x)
+        x, mean, kl = self.reparametrize(x, pre_tanh)
 
         if self.vector_quantizer is not None:
             x, _ = self.vector_quantizer(x)
